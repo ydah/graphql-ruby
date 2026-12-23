@@ -161,14 +161,14 @@ module GraphQL
             # Copy that list, and replace `previous_child` with `new_child`
             # in the list.
             new_children = prev_children.dup
-            prev_idx = new_children.index(previous_child) #: as Integer
+            prev_idx = child_index(new_children, previous_child) || new_children.index(previous_child) #: as Integer
             new_children[prev_idx] = new_child
           else
             # Use the new value for the given attribute
             new_children = new_child
           end
           # Copy this node, but with the new child value
-          copy_of_self = merge(method_name => new_children)
+          copy_of_self = merge(method_name => new_children, next_child_index: prev_idx)
           # Return the copy:
           copy_of_self
         end
@@ -179,9 +179,13 @@ module GraphQL
           method_name = previous_child.children_method_name
           # Copy that list, and delete previous_child
           new_children = public_send(method_name).dup
-          new_children.delete(previous_child)
+          if (prev_idx = child_index(new_children, previous_child))
+            new_children.delete_at(prev_idx)
+          else
+            new_children.delete(previous_child)
+          end
           # Copy this node, but with the new list of children:
-          copy_of_self = merge(method_name => new_children)
+          copy_of_self = merge(method_name => new_children, next_child_index: prev_idx)
           # Return the copy:
           copy_of_self
         end
@@ -193,6 +197,19 @@ module GraphQL
             instance_variable_set(:"@#{key}", value)
           end
           self
+        end
+
+        private
+
+        # Visitors modify children in order, so start looking where the last modification was made.
+        # Otherwise, modifying each child would search the whole list each time.
+        def child_index(children, child)
+          idx = @next_child_index || 0
+          while idx < children.size
+            return idx if children[idx].equal?(child)
+            idx += 1
+          end
+          children.index { |c| c.equal?(child) }
         end
 
         class << self

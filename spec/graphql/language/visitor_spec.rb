@@ -345,6 +345,40 @@ GRAPHQL
       assert_equal after_query, new_document.to_query_string
     end
 
+    it "only modifies the given node when there are equal siblings" do
+      visitor_class = Class.new(GraphQL::Language::Visitor) do
+        def on_field(node, parent)
+          @fields_count = (@fields_count || 0) + 1
+          case @fields_count
+          when 2
+            super(node.merge(name: "b"), parent)
+          when 4
+            super(GraphQL::Language::Visitor::DELETE_NODE, parent)
+          else
+            super
+          end
+        end
+      end
+
+      visitor = visitor_class.new(GraphQL.parse("{ a a a a c a }"))
+      visitor.visit
+      assert_equal ["a", "b", "a", "c", "a"], visitor.result.definitions.first.selections.map(&:name)
+    end
+
+    it "can modify children out of order" do
+      operation = GraphQL.parse("{ a b c d }").definitions.first
+      a, b, c, d = operation.selections
+      new_operation = operation
+        .replace_child(c, c.merge(name: "c2"))
+        .replace_child(a, a.merge(name: "a2"))
+        .delete_child(d)
+        .delete_child(b)
+      assert_equal ["a2", "c2"], new_operation.selections.map(&:name)
+      # Equal nodes also work
+      assert_equal ["c2"], new_operation.delete_child(a.merge(name: "a2")).selections.map(&:name)
+      assert_equal ["a", "b", "c", "d"], operation.selections.map(&:name)
+    end
+
     it "ignore non-Nodes::AbstractNode return values" do
       query = <<-GRAPHQL.chop
 query {
