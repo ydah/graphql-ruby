@@ -65,6 +65,8 @@ module GraphQL
         @storage = Hash.new { |h, k| h[k] = {} }
         @storage[nil] = @provided_values
         @errors = []
+        @indexed_errors = nil
+        @indexed_errors_count = 0
         @scoped_context = ScopedContext.new(self)
       end
 
@@ -148,6 +150,22 @@ module GraphQL
           raise TypeError, "expected error to be a GraphQL::RuntimeError, but was #{error.class}"
         end
         errors << error
+        nil
+      end
+
+      # Like `add_error`, but does nothing if `error` is already in `errors`.
+      def add_error_once(error) # :nodoc:
+        # `errors` is public, so index anything that was added to it since the last call
+        if @indexed_errors.nil? || @indexed_errors_count > errors.size
+          @indexed_errors = Set.new
+          @indexed_errors_count = 0
+        end
+        while @indexed_errors_count < errors.size
+          @indexed_errors << errors[@indexed_errors_count]
+          @indexed_errors_count += 1
+        end
+
+        add_error(error) if !@indexed_errors.include?(error)
         nil
       end
 

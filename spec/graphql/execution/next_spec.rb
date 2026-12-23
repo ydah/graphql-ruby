@@ -676,6 +676,36 @@ describe "Next Execution" do
     use GraphQL::Execution::Next
   end
 
+  it "adds each returned error to the context once" do
+    query_type = Class.new(GraphQL::Schema::Object) do
+      graphql_name "Query"
+      field :already_added, Integer, resolve_static: true
+      field :shared, [Integer, null: true], resolve_static: true
+      field :different, [Integer, null: true], resolve_static: true
+
+      define_singleton_method(:already_added) do |context|
+        GraphQL::ExecutionError.new("already added").tap { |err| context.errors << err }
+      end
+
+      define_singleton_method(:shared) do |_context|
+        [GraphQL::ExecutionError.new("shared")] * 2
+      end
+
+      define_singleton_method(:different) do |_context|
+        [GraphQL::ExecutionError.new("different"), GraphQL::ExecutionError.new("different")]
+      end
+    end
+    schema = Class.new(GraphQL::Schema) do
+      query(query_type)
+      use GraphQL::Execution::Next
+    end
+
+    result = schema.execute_next("{ alreadyAdded shared different }")
+
+    assert_equal({ "alreadyAdded" => nil, "shared" => [nil, nil], "different" => [nil, nil] }, result["data"])
+    assert_equal ["already added", "shared", "different", "different"], result["errors"].map { |err| err["message"] }
+  end
+
   it "returns errors without a path that were added to the context" do
     legacy_result = NextPathlessErrorSchema.execute("{ greeting }").to_h
     next_result = NextPathlessErrorSchema.execute_next("{ greeting }").to_h
