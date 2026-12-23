@@ -326,6 +326,7 @@ module GraphQL
       def find_conflicts_within(response_keys)
         response_keys.each do |key, fields|
           next unless fields.is_a?(Array)
+          next if fields.size > 4 && equivalent_leaf_fields?(fields)
 
           # Optimization: compare only one of the fields which have the same signature
           # (name + definition + arguments), parent type and sub-selections.
@@ -375,6 +376,22 @@ module GraphQL
               i += 1
             end
           end
+        end
+      end
+
+      # Fields without sub-selections can't conflict if they have the same name, arguments, and return type,
+      # even if they're on different types.
+      #: (Array[Field] fields) -> bool
+      def equivalent_leaf_fields?(fields)
+        f0 = fields[0] #: as !nil
+        n0 = f0.node
+        return_type = f0.return_type
+        fields.all? do |f|
+          node = f.node
+          node.selections.empty? &&
+            node.name == n0.name &&
+            f.return_type == return_type &&
+            same_arguments?(node, n0)
         end
       end
 
