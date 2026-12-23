@@ -11,8 +11,6 @@ module GraphQL
         super
         @skip_introspection_fields = !query.schema.max_complexity_count_introspection_fields
         @complexities_on_type_by_query = {}
-        @intersect_cache = Hash.new { |h, k| h[k] = {}.compare_by_identity }.compare_by_identity
-        @possible_types_cache = {}.compare_by_identity
       end
 
       # Override this method to use the complexity result
@@ -144,35 +142,25 @@ module GraphQL
       # :call-seq:
       #   merged_max_complexity_for_scopes(GraphQL::Query query, Array[ScopedTypeComplexity] scopes, :future | :legacy mode) -> Integer
       def merged_max_complexity_for_scopes(query, scopes, mode)
-        # Aggregate a set of all possible scope types encountered (scope keys).
-        # Use a hash, but ignore the values; it's just a fast way to work with the keys.
-        possible_scope_types = scopes.each_with_object({}) do |scope, memo|
-          memo.merge!(scope)
-        end
-
-        # Expand abstract scope types into their concrete implementations;
-        # overlapping abstracts coalesce through their intersecting types.
-        possible_scope_types.keys.each do |possible_scope_type|
-          next unless possible_scope_type.kind.abstract?
-
-          query.types.possible_types(possible_scope_type).each do |impl_type|
-            possible_scope_types[impl_type] ||= true
+        # Group the lexical selections by the concrete types they may apply to.
+        # Abstract scope types are expanded, so overlapping abstracts coalesce through their intersecting types.
+        inner_selections_by_type = {}.compare_by_identity
+        scopes.each do |scope|
+          scope.each do |scope_type, inner_selections|
+            if scope_type.kind.abstract?
+              query.types.possible_types(scope_type).each do |impl_type|
+                (inner_selections_by_type[impl_type] ||= []) << inner_selections
+              end
+            else
+              (inner_selections_by_type[scope_type] ||= []) << inner_selections
+            end
           end
-          possible_scope_types.delete(possible_scope_type)
         end
 
         complexities_by_selections = {}
 
-        # Aggregate the lexical selections that may apply to each possible type,
-        # and then return the maximum cost among possible typed selections.
-        possible_scope_types.each_key.reduce(0) do |max, possible_scope_type|
-          # Collect inner selections from all scopes that intersect with this possible type.
-          all_inner_selections = scopes.each_with_object([]) do |scope, memo|
-            scope.each do |scope_type, inner_selections|
-              memo << inner_selections if types_intersect?(query, scope_type, possible_scope_type)
-            end
-          end
-
+        # Return the maximum cost among possible typed selections.
+        inner_selections_by_type.each_value.reduce(0) do |max, all_inner_selections|
           # Find the maximum complexity for the scope type among possible lexical branches.
           selections_key = all_inner_selections.map(&:object_id)
           complexity = complexities_by_selections[selections_key] ||= begin
@@ -186,26 +174,6 @@ module GraphQL
             end
           end
           complexity > max ? complexity : max
-        end
-      end
-
-      def types_intersect?(query, a, b)
-        return true if a == b
-
-        if a.object_id < b.object_id
-          first_cache = @intersect_cache[a]
-          second_key = b
-        else
-          first_cache = @intersect_cache[b]
-          second_key = a
-        end
-
-        if first_cache.key?(second_key)
-          first_cache[second_key]
-        else
-          a_types = @possible_types_cache[a] ||= query.types.possible_types(a).to_set
-          b_types = @possible_types_cache[b] ||= query.types.possible_types(b).to_set
-          first_cache[second_key] = a_types.intersect?(b_types)
         end
       end
 
