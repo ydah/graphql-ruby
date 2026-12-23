@@ -326,7 +326,7 @@ module GraphQL
       def find_conflicts_within(response_keys)
         response_keys.each do |key, fields|
           next unless fields.is_a?(Array)
-          next if fields.size > 4 && equivalent_leaf_fields?(fields)
+          next if fields.size > 4 && equivalent_fields?(fields)
 
           # Optimization: compare only one of the fields which have the same signature
           # (name + definition + arguments), parent type and sub-selections.
@@ -379,19 +379,35 @@ module GraphQL
         end
       end
 
-      # Fields without sub-selections can't conflict if they have the same name, arguments, and return type,
-      # even if they're on different types.
+      # Fields can't conflict if they have the same name, arguments, return type, and sub-selections, even if
+      # they're on different types. (But sub-selections could have a conflict of their own.)
       #: (Array[Field] fields) -> bool
-      def equivalent_leaf_fields?(fields)
+      def equivalent_fields?(fields)
         f0 = fields[0] #: as !nil
         n0 = f0.node
         return_type = f0.return_type
-        fields.all? do |f|
+        fields.all? { |f|
           node = f.node
-          node.selections.empty? &&
-            node.name == n0.name &&
+          node.name == n0.name &&
             f.return_type == return_type &&
-            same_arguments?(node, n0)
+            node.selections.size == n0.selections.size &&
+            same_arguments?(node, n0) &&
+            (node.selections.empty? || field_selection_signature(f) == field_selection_signature(f0))
+        } && unique_response_keys?(n0.selections, {})
+      end
+
+      # True if there's only one field for each response key, so there's nothing to merge
+      def unique_response_keys?(selections, response_keys)
+        selections.all? do |sel|
+          case sel
+          when GraphQL::Language::Nodes::Field
+            key = sel.alias || sel.name
+            !response_keys.key?(key) && (response_keys[key] = true) && unique_response_keys?(sel.selections, {})
+          when GraphQL::Language::Nodes::InlineFragment
+            unique_response_keys?(sel.selections, response_keys)
+          else
+            false # Don't follow fragment spreads
+          end
         end
       end
 

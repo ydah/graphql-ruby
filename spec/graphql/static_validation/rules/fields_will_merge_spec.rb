@@ -2295,4 +2295,53 @@ describe GraphQL::StaticValidation::FieldsWillMerge do
       assert_equal ["Field 'info' has a field conflict: name or id?"], res["errors"].map { |e| e["message"] }
     end
   end
+
+  describe "the same field on many types" do
+    let(:schema) {
+      GraphQL::Schema.from_definition <<~GRAPHQL
+        type Query { item: Item }
+        union Item = A | B | C | D | E | F
+        type Owner { id: ID name: String }
+        type A { size: Int owner: Owner }
+        type B { size: Int owner: Owner }
+        type C { size: Int owner: Owner }
+        type D { size: Int owner: Owner }
+        type E { size: Int owner: Owner }
+        type F { size: String owner: [Owner] }
+      GRAPHQL
+    }
+
+    def selections_on(types, selections)
+      types.map { |t| "... on #{t} { #{selections} }" }.join(" ")
+    end
+
+    def query_errors(selections)
+      schema.validate("{ item { #{selections} } }").map(&:message)
+    end
+
+    it "allows equivalent fields" do
+      assert_equal [], query_errors(selections_on("A".."E", "size owner { id name }"))
+    end
+
+    it "finds one type with a different return type" do
+      schema.allow_legacy_invalid_return_type_conflicts(false)
+      errors = query_errors(selections_on("A".."F", "size"))
+      assert_equal 1, errors.size
+      assert_includes errors[0], "Field 'size' has a return_type conflict: `Int` or `String`"
+      errors = query_errors(selections_on("A".."F", "owner { id }"))
+      assert_equal 1, errors.size
+      assert_includes errors[0], "Field 'owner' has a return_type conflict: `Owner` or `[Owner]`"
+    end
+
+    it "finds one type with different sub-selections" do
+      assert_equal ["Field 'x' has a field conflict: id or name?"],
+        query_errors("#{selections_on("A".."E", "owner { x: id }")} ... on A { owner { x: name } }").uniq
+    end
+
+    it "finds conflicts inside of equal sub-selections" do
+      errors = query_errors(selections_on("A".."E", "owner { x: id x: name }"))
+      refute_empty errors
+      errors.each { |err| assert_includes err, "Field 'x' has a field conflict: id or name" }
+    end
+  end
 end
