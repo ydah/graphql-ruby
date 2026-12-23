@@ -287,9 +287,10 @@ module GraphQL
       # :call-seq:
       #   get_type(type_name) -> GraphQL::BaseType | nil
       def get_type(type_name)
-        @visible_types ||= read_through do |name|
+        # Names are different String objects in each AST node, so don't compare them by identity
+        @visible_types ||= Hash.new do |h, name|
           type_defn = @schema.get_type(name, @context, false)
-          if type_defn && visible_and_reachable_type?(type_defn)
+          h[name] = if type_defn && visible_and_reachable_type?(type_defn)
             type_defn
           else
             nil
@@ -328,9 +329,9 @@ module GraphQL
       #   get_field(parent_type, field_name) -> GraphQL::Field | nil
       def get_field(parent_type, field_name)
         @visible_parent_fields ||= read_through do |type|
-          read_through do |f_name|
+          Hash.new do |h, f_name|
             field_defn = @schema.get_field(type, f_name, @context)
-            if field_defn && visible_field?(field_defn, nil, type)
+            h[f_name] = if field_defn && visible_field?(field_defn, nil, type)
               field_defn
             else
               nil

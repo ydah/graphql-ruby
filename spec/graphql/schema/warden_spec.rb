@@ -1189,4 +1189,28 @@ describe GraphQL::Schema::Warden do
       assert_equal ["Field 'id' doesn't exist on type 'NewAccount'"], result["errors"].map { |e| e["message"] }
     end
   end
+
+  it "looks up each type and field once, even when names are different String objects" do
+    query_type = Class.new(GraphQL::Schema::Object) do
+      graphql_name "Query"
+      field :f, Integer
+    end
+    lookups = []
+    schema = Class.new(GraphQL::Schema) do
+      query(query_type)
+      use GraphQL::Schema::Warden
+      define_singleton_method(:get_field) { |type, name, *rest| lookups << name; super(type, name, *rest) }
+      define_singleton_method(:get_type) { |name, *rest| lookups << name; super(name, *rest) }
+    end
+    warden = GraphQL::Schema::Warden.new(context: GraphQL::Query.new(schema, "{ f }").context, schema: schema)
+    lookups.clear
+
+    3.times do
+      assert_equal "Query.f", warden.get_field(query_type, "f".dup).path
+      assert_nil warden.get_field(query_type, "nope".dup)
+      assert_equal query_type, warden.get_type("Query".dup)
+      assert_nil warden.get_type("Nope".dup)
+    end
+    assert_equal ["f", "nope", "Query", "Nope"], lookups
+  end
 end
