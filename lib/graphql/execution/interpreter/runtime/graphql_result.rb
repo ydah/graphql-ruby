@@ -189,8 +189,8 @@ module GraphQL
             # `Lazy`s. So the runtime is still holding indexes _before_ skipping,
             # this object has to coordinate incoming writes to account for any already-skipped indices.
             @skip_indices ||= []
-            @skip_indices << index
-            offset_by = @skip_indices.count { |skipped_idx| skipped_idx < index}
+            offset_by = skipped_before(index)
+            @skip_indices.insert(offset_by, index)
             delete_at_index = index - offset_by
             @graphql_metadata && @graphql_metadata.delete_at(delete_at_index)
             @graphql_result_data.delete_at(delete_at_index)
@@ -198,8 +198,7 @@ module GraphQL
 
           def set_leaf(idx, value)
             if @skip_indices
-              offset_by = @skip_indices.count { |skipped_idx| skipped_idx < idx }
-              idx -= offset_by
+              idx -= skipped_before(idx)
             end
             @graphql_result_data[idx] = value
             @graphql_metadata && @graphql_metadata[idx] = value
@@ -208,8 +207,7 @@ module GraphQL
 
           def set_child_result(idx, value)
             if @skip_indices
-              offset_by = @skip_indices.count { |skipped_idx| skipped_idx < idx }
-              idx -= offset_by
+              idx -= skipped_before(idx)
             end
             @graphql_result_data[idx] = value.graphql_result_data
             # If we encounter some part of this response that requires metadata tracking,
@@ -224,6 +222,13 @@ module GraphQL
 
           def [](idx)
             (@graphql_metadata || @graphql_result_data)[idx]
+          end
+
+          private
+
+          # `@skip_indices` is kept in order so that this doesn't have to check each one
+          def skipped_before(index)
+            @skip_indices.bsearch_index { |skipped_idx| skipped_idx >= index } || @skip_indices.size
           end
         end
       end

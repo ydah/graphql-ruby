@@ -671,6 +671,20 @@ describe GraphQL::Execution::Interpreter do
             "e",
           ]
         end
+
+        field :out_of_order_skips, [String], resolve_legacy_instance_method: true
+        def out_of_order_skips
+          [
+            -> { context.skip },
+            -> { "b" },
+            -> { context.skip },
+            -> { "d" },
+            context.skip,
+            context.skip,
+            -> { "g" },
+            "h",
+          ]
+        end
       end
 
       class NothingSubscription < GraphQL::Schema::Subscription
@@ -701,6 +715,10 @@ describe GraphQL::Execution::Interpreter do
 
       res = LazySkipSchema.execute("{ mixedSkips }")
       assert_equal({ "mixedSkips" => ["a", "c", "e"] }, res["data"])
+      refute res.key?("errors")
+
+      res = LazySkipSchema.execute("{ outOfOrderSkips }")
+      assert_equal({ "outOfOrderSkips" => ["b", "d", "g", "h"] }, res["data"])
       refute res.key?("errors")
 
       res = LazySkipSchema.execute("{ lazySkip }")
