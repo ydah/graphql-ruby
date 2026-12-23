@@ -110,6 +110,7 @@ module GraphQL
           legacy_conflict_nodes = (@legacy_conflict_nodes ||= {}.compare_by_identity)
           @spec_conflicts&.each do |(response_key, node1, node2, different_names, different_arguments, type1, type2)|
             next if legacy_conflict_nodes[node1]&.key?(node2)
+            next if (first_node = @first_conflict_nodes&.[](node1)) && first_node.equal?(@first_conflict_nodes[node2])
             add_legacy_invalid_conflict(response_key, node1, node2, different_names, different_arguments, type1, type2)
             add_legacy_conflict_nodes(node1, node2)
           end
@@ -326,7 +327,7 @@ module GraphQL
       def find_conflicts_within(response_keys)
         response_keys.each do |key, fields|
           next unless fields.is_a?(Array)
-          next if fields.size > 4 && equivalent_fields?(fields)
+          next if fields.size > 4 && (equivalent_fields?(fields) || find_conflicts_with_first_field(key, fields))
 
           # Optimization: compare only one of the fields which have the same signature
           # (name + definition + arguments), parent type and sub-selections.
@@ -409,6 +410,30 @@ module GraphQL
             false # Don't follow fragment spreads
           end
         end
+      end
+
+      # If the first field conflicts with all the others, then the error already includes each field.
+      # When comparing the others to each other couldn't find another kind of conflict, skip it.
+      #: (untyped response_key, Array[Field] fields) -> bool
+      def find_conflicts_with_first_field(response_key, fields)
+        f0 = fields[0] #: as !nil
+        n0 = f0.node
+        # The spec check has to report each conflict which wasn't a legacy conflict
+        return fields.all? { |f| n0.equal?(@first_conflict_nodes&.[](f.node)) } if @find_spec_conflicts
+        return false if !fields.all? { |f| f.definition && f.node.selections.empty? && f.scope == f0.scope }
+        return false if !fields.all? { |f| f.node.name == n0.name } && !fields.all? { |f| f.node.arguments.empty? }
+
+        other_fields = fields.uniq { |f| field_signature(f) }.drop(1)
+        return false if other_fields.any? { |f| f.node.name == n0.name && same_arguments?(n0, f.node) }
+        # The same arguments in another order aren't a conflict
+        return false if other_fields.uniq { |f| [f.node.name, f.node.arguments.map { |a| [a.name, comparable_arg(a.value)] }.sort] }.size < other_fields.size
+
+        first_conflict_nodes = (@first_conflict_nodes ||= {}.compare_by_identity)
+        fields.each { |f| first_conflict_nodes[f.node] = n0 }
+        other_fields.each { |f| find_conflict(response_key, f0, f) }
+        # Count the skipped conflicts, too, for `max_errors`
+        @conflict_count += other_fields.size * (other_fields.size - 1) / 2
+        true
       end
 
       # Previous versions compared only the first field of each group of fields with the same signature,

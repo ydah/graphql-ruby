@@ -2344,4 +2344,51 @@ describe GraphQL::StaticValidation::FieldsWillMerge do
       errors.each { |err| assert_includes err, "Field 'x' has a field conflict: id or name" }
     end
   end
+
+  describe "many conflicts for one response key" do
+    let(:schema) {
+      GraphQL::Schema.from_definition <<~GRAPHQL
+        type Query { a(x: Int, y: Int): Int b: Int c: Int d: Int e: Int f: Int thing: Thing }
+        interface Thing { a(x: Int): Int }
+        type T1 implements Thing { a(x: Int): Int }
+      GRAPHQL
+    }
+
+    def conflicts_for(query_str, **options)
+      query = GraphQL::Query.new(schema, query_str)
+      schema.static_validator.validate(query, **options)[:errors]
+        .select { |err| err.is_a?(GraphQL::StaticValidation::FieldsWillMergeError) }
+        .map { |err| [err.kind, err.conflicts, err.nodes.size] }
+    end
+
+    it "includes each field once" do
+      assert_equal [[:argument, (1..6).map { |i| "{x:\"#{i}\"}" }.join(" or "), 6]],
+        conflicts_for("{ #{(1..6).map { |i| "a(x: #{i})" }.join(" ")} a(x: 3) }")
+      assert_equal [[:field, "b or c or d or e or f", 5]],
+        conflicts_for("{ k: b k: c k: d k: e k: f k: c }")
+    end
+
+    it "finds each conflict when the first field doesn't conflict with all the others" do
+      assert_equal [[:argument, '{x:"1",y:"2"} or {x:"3"} or {x:"4"} or {x:"5"} or {y:"2",x:"1"}', 5]],
+        conflicts_for("{ a(x: 1, y: 2) a(y: 2, x: 1) a(x: 3) a(x: 4) a(x: 5) }")
+    end
+
+    it "counts all conflicts for max_errors" do
+      query_str = "{ #{(1..6).map { |i| "a(x: #{i})" }.join(" ")} k: b k: c }"
+      assert_equal [:argument, :field], conflicts_for(query_str).map(&:first)
+      assert_equal [:argument], conflicts_for(query_str, max_errors: 15).map(&:first)
+      assert_equal [:argument, :field], conflicts_for(query_str, max_errors: 16).map(&:first)
+    end
+
+    it "calls legacy_invalid_field_conflicts for each pair which wasn't a legacy conflict" do
+      pairs = []
+      schema.allow_legacy_invalid_field_conflicts(true)
+      schema.define_singleton_method(:legacy_invalid_field_conflicts) { |_q, n1, n2| pairs << [n1.col, n2.col].sort; nil }
+      # Each field has a different number of type conditions
+      selections = (1..5).map { |i| (1..i).reduce("a(x: #{i})") { |sel, _| "... on T1 { #{sel} }" } }
+      query_str = "{ thing { #{selections.join(" ")} } }"
+      assert_equal [], conflicts_for(query_str)
+      assert_equal 10, pairs.uniq.size
+    end
+  end
 end
