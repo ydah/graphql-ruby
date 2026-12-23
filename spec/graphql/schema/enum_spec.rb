@@ -368,6 +368,85 @@ describe GraphQL::Schema::Enum do
     end
   end
 
+  describe "finding values by Ruby value" do
+    # Returns the result for one lookup, after checking that it's the same with many lookups
+    def execute(enum, ruby_value)
+      query_type = Class.new(GraphQL::Schema::Object) do
+        graphql_name "Query"
+        field :e, enum, resolve_static: true
+        define_method(:e) { ruby_value }
+        define_singleton_method(:e) { |_ctx| ruby_value }
+        field :es, [enum], resolve_static: true
+        define_method(:es) { [ruby_value] * 20 }
+        define_singleton_method(:es) { |_ctx| [ruby_value] * 20 }
+      end
+      schema = Class.new(GraphQL::Schema) { query(query_type) }
+      result = schema.execute("{ e }")["data"]["e"]
+      assert_equal [result], schema.execute("{ es }")["data"]["es"].uniq
+      result
+    end
+
+    it "compares values with ==" do
+      enum = Class.new(GraphQL::Schema::Enum) do
+        graphql_name "Mixed"
+        value "ONE", value: 1
+        value "ONE_AND_A_HALF", value: 1.5
+        value "LIST", value: ["a"]
+        value "STR", value: "str"
+        value "NOTHING", value: nil
+      end
+
+      assert_equal "ONE", execute(enum, 1)
+      assert_equal "ONE", execute(enum, 1.0)
+      assert_equal "ONE_AND_A_HALF", execute(enum, 3r / 2)
+      assert_equal "LIST", execute(enum, ["a"])
+      assert_equal "STR", execute(enum, Class.new(String).new("str"))
+    end
+
+    it "uses == when only the given value isn't a String, Symbol, or Integer" do
+      enum = Class.new(GraphQL::Schema::Enum) do
+        graphql_name "Simple"
+        value "ONE", value: 1
+        value "STR", value: "str"
+        value "SYM", value: :str
+        value "STR_AGAIN", value: "str"
+      end
+
+      assert_equal "ONE", execute(enum, 1)
+      assert_equal "ONE", execute(enum, 1.0)
+      assert_equal "STR", execute(enum, "str")
+      assert_equal "STR", execute(enum, Class.new(String).new("str"))
+      assert_equal "SYM", execute(enum, :str)
+      assert_raises(GraphQL::Schema::Enum::UnresolvedValueError) { execute(enum, "other") }
+    end
+
+    it "finds values which are added after the first lookup" do
+      enum = Class.new(GraphQL::Schema::Enum) do
+        graphql_name "Extended"
+        value "A", value: "a"
+      end
+      ctx = GraphQL::Query::NullContext.instance
+      assert_equal "a", enum.coerce_input("A", ctx)
+      enum.value("B", value: "b")
+      assert_equal "b", enum.coerce_input("B", ctx)
+      assert_equal "B", enum.coerce_result("b", ctx)
+    end
+
+    it "prefers local values over inherited ones" do
+      parent = Class.new(GraphQL::Schema::Enum) do
+        graphql_name "Parent"
+        value "A", value: "parent-a"
+        value "B", value: "parent-b"
+      end
+      child = Class.new(parent) do
+        graphql_name "Child"
+        value "B", value: "child-b"
+        value "C", value: "child-c"
+      end
+      assert_equal ["child-b", "child-c", "parent-a"], child.enum_values.map(&:value)
+    end
+  end
+
   describe "when values are defined on-the-fly inside #enum_values" do
     class DynamicEnumValuesSchema < GraphQL::Schema
       class TransportationMode < GraphQL::Schema::Enum

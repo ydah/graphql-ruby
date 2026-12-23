@@ -61,6 +61,62 @@ module GraphQL
         end
       end
 
+      # Finds visible enum values by name or by Ruby value without checking each one
+      class ValuesIndex # :nodoc:
+        # For these classes, `==` and `eql?` are the same, so a Hash finds the same value as `==`.
+        HASHABLE_CLASSES = [String, Symbol, Integer].freeze
+        # Most queries only look up a few values, and then building a Hash takes longer than checking each value.
+        LOOKUPS_BEFORE_INDEXING = 8
+
+        def initialize(values)
+          @values = values
+          @by_name = nil
+          @by_value = nil
+          @lookups_count = 0
+        end
+
+        def find_by_name(name)
+          if @by_name || use_index?
+            by_name[name]
+          else
+            @values.find { |v| v.graphql_name == name }
+          end
+        end
+
+        def find_by_value(value)
+          if (!@by_value.nil? || use_index?) && HASHABLE_CLASSES.include?(value.class) && (values_h = by_value)
+            values_h[value]
+          else
+            @values.find { |v| v.value == value }
+          end
+        end
+
+        def freeze
+          by_name.freeze
+          by_value.freeze
+          super
+        end
+
+        private
+
+        def use_index?
+          @lookups_count > LOOKUPS_BEFORE_INDEXING || (@lookups_count += 1) > LOOKUPS_BEFORE_INDEXING
+        end
+
+        def by_name
+          @by_name ||= @values.each_with_object({}) { |v, h| h[v.graphql_name] ||= v }
+        end
+
+        # `false` if any value might be equal to an object which isn't `eql?` to it
+        def by_value
+          if @by_value.nil?
+            @by_value = @values.all? { |v| HASHABLE_CLASSES.include?(v.value.class) } &&
+              @values.each_with_object({}) { |v, h| h[v.value] ||= v }
+          end
+          @by_value
+        end
+      end
+
       class << self
         # Define a value for this enum
         # See [Schema::EnumValue](rdoc-ref:Schema::EnumValue) which handles these inputs by default
@@ -137,10 +193,11 @@ module GraphQL
             end
           end
 
-          if inherited_values
+          if inherited_values && !inherited_values.empty?
             # Local values take precedence over inherited ones
+            visible_names = Set.new(visible_values, &:graphql_name)
             inherited_values.each do |i_val|
-              if !visible_values.any? { |v| v.graphql_name == i_val.graphql_name }
+              if visible_names.add?(i_val.graphql_name)
                 visible_values << i_val
               end
             end
@@ -216,11 +273,10 @@ module GraphQL
         end
 
         def validate_non_null_input(value_name, ctx, max_errors: nil)
-          allowed_values = ctx.types.enum_values(self)
-          matching_value = allowed_values.find { |v| v.graphql_name == value_name }
+          matching_value = ctx.types.enum_values_index(self).find_by_name(value_name)
 
           if matching_value.nil?
-            GraphQL::Query::InputValidationResult.from_problem("Expected #{GraphQL::Language.serialize(value_name)} to be one of: #{allowed_values.map(&:graphql_name).join(', ')}")
+            GraphQL::Query::InputValidationResult.from_problem("Expected #{GraphQL::Language.serialize(value_name)} to be one of: #{ctx.types.enum_values(self).map(&:graphql_name).join(', ')}")
           else
             nil
           end
@@ -248,8 +304,8 @@ module GraphQL
         #   coerce_result(Object value, GraphQL::Query::Context ctx) -> String
         def coerce_result(value, ctx)
           types = ctx.types
-          all_values = types ? types.enum_values(self) : values.each_value
-          enum_value = all_values.find { |val| val.value == value }
+          values_index = types ? types.enum_values_index(self) : ValuesIndex.new(values.values)
+          enum_value = values_index.find_by_value(value)
           if enum_value && (was_authed = enum_value.authorized?(ctx))
             enum_value.graphql_name
           else
@@ -276,10 +332,10 @@ module GraphQL
         # :call-seq:
         #   coerce_input(String | Object value_name, GraphQL::Query::Context ctx) -> Object
         def coerce_input(value_name, ctx)
-          all_values = ctx.types ? ctx.types.enum_values(self) : values.each_value
+          values_index = ctx.types ? ctx.types.enum_values_index(self) : ValuesIndex.new(values.values)
 
           # This tries matching by incoming GraphQL string, then checks Ruby-defined values
-          if v = (all_values.find { |val| val.graphql_name == value_name } || all_values.find { |val| val.value == value_name })
+          if v = (values_index.find_by_name(value_name) || values_index.find_by_value(value_name))
             if v.authorized?(ctx)
               v.value
             else

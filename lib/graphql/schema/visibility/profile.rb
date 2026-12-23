@@ -64,7 +64,10 @@ module GraphQL
           @cached_possible_types.default_proc = nil
           @cached_possible_types.freeze
           @cached_enum_values.default_proc = nil
+          @cached_enum_values.each_key { |enum_t| @cached_enum_values_indexes[enum_t].freeze }
           @cached_enum_values.freeze
+          @cached_enum_values_indexes.default_proc = nil
+          @cached_enum_values_indexes.freeze
           @cached_fields.default_proc = nil
           @cached_fields.freeze
           @cached_arguments.default_proc = nil
@@ -136,6 +139,10 @@ module GraphQL
               raise GraphQL::Schema::Enum::MissingValuesError.new(enum_t)
             end
             h[enum_t] = values
+          end.compare_by_identity
+
+          @cached_enum_values_indexes = Hash.new do |h, enum_t|
+            h[enum_t] = Enum::ValuesIndex.new(@cached_enum_values[enum_t])
           end.compare_by_identity
 
           @cached_fields = Hash.new do |h, owner|
@@ -256,6 +263,10 @@ module GraphQL
 
         def enum_values(owner)
           @cached_enum_values[owner]
+        end
+
+        def enum_values_index(owner)
+          @cached_enum_values_indexes[owner]
         end
 
         def directive_exists?(dir_name)

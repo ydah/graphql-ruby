@@ -327,9 +327,8 @@ module GraphQL
         if !value_node.is_a?(Language::Nodes::Enum)
           raise InvalidLiteralError
         end
-        allowed_values = @query.types.enum_values(type)
-        if allowed_values.none? { |v| v.graphql_name == value_node.name }
-          raise InvalidLiteralError, "Expected #{GraphQL::Language.serialize(value_node.name)} to be one of: #{allowed_values.map(&:graphql_name).join(', ')}"
+        if @query.types.enum_values_index(type).find_by_name(value_node.name).nil?
+          raise InvalidLiteralError, "Expected #{GraphQL::Language.serialize(value_node.name)} to be one of: #{@query.types.enum_values(type).map(&:graphql_name).join(', ')}"
         end
         # Authorization is checked at runtime
         nil

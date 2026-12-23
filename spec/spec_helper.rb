@@ -177,6 +177,10 @@ module NothingWarden
   def self.enum_values(enum_type)
     []
   end
+
+  def self.enum_values_index(enum_type)
+    GraphQL::Schema::Enum::ValuesIndex.new([])
+  end
 end
 
 # Use this when a schema requires a `resolve_type` hook

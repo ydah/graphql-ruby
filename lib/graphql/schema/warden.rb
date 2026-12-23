@@ -108,6 +108,7 @@ module GraphQL
         def get_type(type_name); @schema.get_type(type_name, Query::NullContext.instance, false); end # rubocop:disable Development/ContextIsPassedCop
         def arguments(argument_owner, ctx = nil); argument_owner.all_argument_definitions; end
         def enum_values(enum_defn); enum_defn.enum_values(Query::NullContext.instance); end # rubocop:disable Development/ContextIsPassedCop
+        def enum_values_index(enum_defn); Enum::ValuesIndex.new(enum_values(enum_defn)); end
         def get_argument(parent_type, argument_name); parent_type.get_argument(argument_name); end # rubocop:disable Development/ContextIsPassedCop
         def types; @schema.types; end # rubocop:disable Development/ContextIsPassedCop
         def root_type_for_operation(op_name); @schema.root_type_for_operation(op_name); end
@@ -179,6 +180,10 @@ module GraphQL
           @warden.enum_values(enum_type)
         end
 
+        def enum_values_index(enum_type)
+          @warden.enum_values_index(enum_type)
+        end
+
         def all_types
           @warden.reachable_types
         end
@@ -222,7 +227,7 @@ module GraphQL
         # Initialize all ivars to improve object shape consistency:
         @types = @visible_types = @reachable_types = @visible_parent_fields =
           @visible_possible_types = @visible_fields = @visible_arguments = @visible_enum_arrays =
-          @visible_enum_values = @visible_interfaces = @type_visibility = @type_memberships =
+          @enum_values_indexes = @visible_enum_values = @visible_interfaces = @type_visibility = @type_memberships =
           @visible_and_reachable_type = @unions = @unfiltered_interfaces =
           @reachable_type_set = @visibility_profile = @loadable_possible_types =
             nil
@@ -415,6 +420,11 @@ module GraphQL
           values
         }
         @visible_enum_arrays[enum_defn]
+      end
+
+      def enum_values_index(enum_defn)
+        @enum_values_indexes ||= read_through { |e| Enum::ValuesIndex.new(enum_values(e)) }
+        @enum_values_indexes[enum_defn]
       end
 
       def visible_enum_value?(enum_value, _ctx = nil)

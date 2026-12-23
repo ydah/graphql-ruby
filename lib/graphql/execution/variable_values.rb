@@ -222,10 +222,9 @@ module GraphQL
       end
 
       def coerce_enum_value(value, type, path, result)
-        allowed_values = @types.enum_values(type)
-        matching_value = allowed_values.find { |v| v.graphql_name == value }
+        matching_value = @types.enum_values_index(type).find_by_name(value)
         if matching_value.nil?
-          result.add_problem("Expected #{GraphQL::Language.serialize(value)} to be one of: #{allowed_values.map(&:graphql_name).join(', ')}", path.dup)
+          result.add_problem("Expected #{GraphQL::Language.serialize(value)} to be one of: #{@types.enum_values(type).map(&:graphql_name).join(', ')}", path.dup)
           nil
         else
           begin

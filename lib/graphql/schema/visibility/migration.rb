@@ -111,6 +111,11 @@ module GraphQL
           @profile_types.loaded_types
         end
 
+        def enum_values_index(enum_type)
+          enum_values(enum_type) # compare the values
+          @profile_types.enum_values_index(enum_type)
+        end
+
         PUBLIC_PROFILE_METHODS = [
           :enum_values,
           :interfaces,
