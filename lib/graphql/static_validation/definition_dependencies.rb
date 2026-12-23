@@ -151,6 +151,10 @@ module GraphQL
         visited_fragment_names = Set.new
         # Fragments that share dependencies would otherwise copy them once per path, doubling with each layer.
         recorded_dependencies = Hash.new { |h, k| h[k] = {}.compare_by_identity }.compare_by_identity
+        # Find the spreads of a fragment without checking all the other spreads in the same definition
+        spreads_by_name = Hash.new { |h, definition_node|
+          h[definition_node] = @defdep_immediate_dependencies[definition_node].group_by(&:name)
+        }.compare_by_identity
         while fragment_node = independent_fragment_nodes.pop
           if visited_fragment_names.add?(fragment_node.name)
             # this is a new fragment name
@@ -187,13 +191,12 @@ module GraphQL
               end
               # Since we've registered it, remove it from our to-do list
               deps = @defdep_immediate_dependencies[definition_node]
-              # Can't find a way to _just_ delete from `deps` and return the deleted entries
-              removed, remaining = deps.partition { |spread| spread.name == fragment_node.name }
-              @defdep_immediate_dependencies[definition_node] = remaining
+              removed = spreads_by_name[definition_node].delete(fragment_node.name) || EmptyObjects::EMPTY_ARRAY
+              removed.each { |spread| deps.delete(spread) }
               if block_given?
                 yield(definition_node, removed, fragment_node)
               end
-              if remaining.empty? &&
+              if deps.empty? &&
                 definition_node.is_a?(GraphQL::Language::Nodes::FragmentDefinition) &&
                 definition_node.name != fragment_node.name
                 # If all of this definition's dependencies have

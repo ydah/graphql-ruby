@@ -81,11 +81,16 @@ module GraphQL
 
       def on_document(node, parent)
         super
-        fragment_definitions = @variable_usages_for_context.select { |key, value| key.is_a?(GraphQL::Language::Nodes::FragmentDefinition) }
+        fragment_definitions = {} # { name => [node, variables] }
+        @variable_usages_for_context.each do |defn_node, variables|
+          if defn_node.is_a?(GraphQL::Language::Nodes::FragmentDefinition)
+            fragment_definitions[defn_node.name] ||= [defn_node, variables]
+          end
+        end
         operation_definitions = @variable_usages_for_context.select { |key, value| key.is_a?(GraphQL::Language::Nodes::OperationDefinition) }
 
         operation_definitions.each do |node, node_variables|
-          follow_spreads(node, node_variables, @spreads_for_context, fragment_definitions, [])
+          follow_spreads(node, node_variables, @spreads_for_context, fragment_definitions, Set.new)
           create_errors(node_variables)
         end
       end
@@ -96,19 +101,9 @@ module GraphQL
       # Use those fragments to update [VariableUsage](rdoc-ref:VariableUsage)s in `parent_variables`.
       # Avoid infinite loops by skipping anything in `visited_fragments`.
       def follow_spreads(node, parent_variables, spreads_for_context, fragment_definitions, visited_fragments)
-        spreads = spreads_for_context[node] - visited_fragments
+        spreads = spreads_for_context[node].reject { |spread_name| visited_fragments.include?(spread_name) }
         spreads.each do |spread_name|
-          def_node = nil #: untyped
-          variables = nil #: untyped
-          # Implement `.find` by hand to avoid Ruby's internal allocations
-          fragment_definitions.each do |frag_def_node, vars|
-            if frag_def_node.name == spread_name
-              def_node = frag_def_node
-              variables = vars
-              break
-            end
-          end
-
+          def_node, variables = fragment_definitions[spread_name]
           next if !def_node
           visited_fragments << spread_name
           variables.each do |name, child_usage|

@@ -31,6 +31,23 @@ describe GraphQL::StaticValidation::FragmentsAreUsed do
     })
   end
 
+  describe "several undefined spreads beside a defined one" do
+    let(:query_string) {"
+      query getCheese {
+        cheese(id: 1) { ...cheeseFields }
+      }
+      fragment cheeseFields on Cheese { ...flavorFields ...undefined1 ...undefined2 }
+      fragment flavorFields on Cheese { flavor }
+    "}
+
+    it "adds an error for each undefined spread" do
+      assert_equal [
+        "Fragment undefined1 was used, but not defined",
+        "Fragment undefined2 was used, but not defined",
+      ], error_messages
+    end
+  end
+
   describe "invalid unused fragments" do
     let(:query_string) {"
       query getCheese {
