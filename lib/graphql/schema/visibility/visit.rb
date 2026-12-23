@@ -104,9 +104,10 @@ module GraphQL
             end
 
             missed_late_types_streak = 0
+            visited_types_by_name = nil #: Hash[String, untyped]?
             while (owner, late_type = @late_bound_types.shift)
               if (late_type.is_a?(String) && (type = Member::BuildType.constantize(late_type))) ||
-                  (late_type.is_a?(LateBoundType) && (type = @visited_types.find { |t| t.graphql_name == late_type.graphql_name }))
+                  (late_type.is_a?(LateBoundType) && (type = (visited_types_by_name ||= index_visited_types)[late_type.graphql_name]))
                 missed_late_types_streak = 0 # might succeed next round
                 update_type_owner(owner, type)
                 append_unvisited_type(owner, type)
@@ -126,6 +127,10 @@ module GraphQL
         end
 
         private
+
+        def index_visited_types
+          @visited_types.each_with_object({}) { |t, h| h[t.graphql_name] ||= t }
+        end
 
         def append_unvisited_type(owner, type)
           if type.is_a?(LateBoundType) || type.is_a?(String)
